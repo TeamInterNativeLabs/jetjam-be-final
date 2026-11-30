@@ -1,4 +1,4 @@
-const { getUserCurrentSubscription, cancelPayPalSubscription } = require('../helpers/paypal')
+const { getUserCurrentSubscription, cancelPayPalSubscription, nextExpiryAfterPayment } = require('../helpers/paypal')
 const Subscription = require('../models/subscription.model')
 const Package = require('../models/package.model')
 const User = require('../models/user.model')
@@ -410,13 +410,16 @@ async function handlePaymentCompleted(event) {
             }
         }
 
-        // Update expiry to next billing cycle (add 30 days)
-        const currentExpiry = new Date(subscription.expiry)
-        const newExpiry = new Date(currentExpiry)
-        newExpiry.setDate(newExpiry.getDate() + 30)
-        
+        // Paid up to PayPal's next billing date. Don't add 30 days to the stored
+        // expiry: that drifts with 31-day months and with duplicate webhooks.
+        const newExpiry = await nextExpiryAfterPayment(subscriptionId, event.resource?.create_time)
+        if (!newExpiry) {
+            console.log(`[Webhook] PayPal has no record of subscription ${subscriptionId}; not extending it`)
+            return
+        }
+
         subscription.expiry = newExpiry
-        subscription.active = true
+        subscription.active = newExpiry > new Date()
         await subscription.save()
 
         // Send payment receipt email

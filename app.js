@@ -13,6 +13,8 @@ const { makeFolders } = require('./src/helpers/image')
 
 const Subscription = require("./src/models/subscription.model")
 const Package = require("./src/models/package.model")
+const { nextExpiryAfterPayment } = require("./src/helpers/paypal")
+const { expireSubscriptions } = require("./src/helpers/subscriptionExpiry")
 
 dotenv.config()
 
@@ -110,9 +112,22 @@ app.post('/webhook/paypal', express.json(), async (req, res) => {
                 console.log('[WEBHOOK] Subscription re-activated:', webhookEvent?.resource?.id)
                 break
             }
-            case 'PAYMENT.SALE.COMPLETED':
-                console.log('[WEBHOOK] Payment completed for subscription:', webhookEvent?.resource?.billing_agreement_id)
+            case 'PAYMENT.SALE.COMPLETED': {
+                // A recurring payment went through: extend access to PayPal's next billing date.
+                const subscriptionId = webhookEvent?.resource?.billing_agreement_id
+                const expiry = subscriptionId && await nextExpiryAfterPayment(subscriptionId, webhookEvent?.resource?.create_time)
+                if (!expiry) {
+                    console.log('[WEBHOOK] Payment for unknown subscription, not extending:', subscriptionId)
+                } else {
+                    const updated = await Subscription.findOneAndUpdate(
+                        { method_subscription_id: subscriptionId },
+                        { expiry, active: expiry > new Date() }
+                    )
+                    console.log('[WEBHOOK] Payment completed for subscription:', subscriptionId,
+                        updated ? `new expiry: ${expiry.toISOString()}` : '(not in database)')
+                }
                 break
+            }
             default:
                 console.log('[WEBHOOK] Unhandled event type:', webhookEvent.event_type)
         }
@@ -152,16 +167,21 @@ const serverHandler = async () => {
         makeFolders()
         await connectDatabase(dbName, connectionString)
 
-        // Run every day at midnight — expire subscriptions whose billing period has ended
+        // DISABLE_CRON=true turns the nightly job off, e.g. on a developer machine that is
+        // connected to the live database with sandbox PayPal keys: sandbox doesn't know real
+        // subscriptions, so the job would switch real paying customers off.
+        if (process.env.DISABLE_CRON === 'true') {
+            console.log('[CRON] Subscription expiry job disabled (DISABLE_CRON=true)')
+            return
+        }
+
+        // Run every day at midnight — expire subscriptions whose billing period has ended,
+        // after checking with PayPal that they really aren't being paid any more
         cron.schedule('0 0 * * *', async () => {
             try {
-                const now = new Date()
-                const result = await Subscription.updateMany(
-                    { active: true, expiry: { $lt: now } },
-                    { $set: { active: false } }
-                )
-                if (result.modifiedCount > 0) {
-                    console.log(`[CRON] Expired ${result.modifiedCount} subscription(s)`)
+                const summary = await expireSubscriptions()
+                if (summary.kept || summary.expired || summary.skipped) {
+                    console.log(`[CRON] Subscriptions: ${summary.expired} expired, ${summary.kept} kept (still active in PayPal), ${summary.skipped} skipped (PayPal unreachable)`)
                 }
             } catch (e) {
                 console.log('[CRON] Error expiring subscriptions:', e.message)
