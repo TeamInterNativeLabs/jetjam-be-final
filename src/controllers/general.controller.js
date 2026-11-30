@@ -55,6 +55,10 @@ const getDashboard = (async (req, res) => {
 const upload = (async (req, res) => {
     try {
 
+        if (!req.file) {
+            throw new Error("No file received. Please choose a file and try again.")
+        }
+
         let { path } = req.file
 
         path = normalize(path)

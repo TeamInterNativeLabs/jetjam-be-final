@@ -1,7 +1,30 @@
 const { verifyToken } = require('../helpers/token')
 const Subscription = require('../models/subscription.model')
+const { ROLES } = require('../utils')
 
 module.exports = {
+    // Only lets a logged-in admin through. Runs before multer on the upload
+    // routes, so files from anyone else are never written to disk.
+    AdminVerifier: async (req, res, next) => {
+        try {
+            const header = req.get('Authorization') || ''
+            const token = header.split(' ')[1]
+
+            if (!token) return res.status(401).send({ success: false, message: 'No token provided' })
+
+            const decoded = await verifyToken(token)
+
+            if (decoded?.role !== ROLES.ADMIN) {
+                return res.status(403).send({ success: false, message: 'Admin access required' })
+            }
+
+            req.decoded = decoded
+            next()
+        }
+        catch (e) {
+            return res.status(401).send({ success: false, message: 'Invalid or expired token. Please log in again.' })
+        }
+    },
     AuthVerifier: async (req, res, next) => {
         try {
 
