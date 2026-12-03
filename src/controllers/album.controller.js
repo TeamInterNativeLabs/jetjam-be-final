@@ -4,6 +4,7 @@ const PaidAlbum = require("../models/paid_album.model");
 const AlbumPurchase = require("../models/album_purchase.model");
 const Track = require("../models/track.model");
 const { removeImage } = require("../helpers/image");
+const { openUpload } = require("../helpers/storage");
 const {
   ERRORS,
   objectValidator,
@@ -884,6 +885,24 @@ const getMyPurchases = async (req, res) => {
   }
 };
 
+// Streams a paid album's zip to the buyer, from the server disk or from S3.
+const sendAlbumZip = async (res, album) => {
+  const file = await openUpload(album.file);
+  if (!file) {
+    console.log(`Album file not found: ${album.file}`);
+    return res.status(404).json({ success: false, message: 'File not found on server.' });
+  }
+  const fileName = `${album.name.replace(/[^a-z0-9]/gi, '_')}.zip`;
+  res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+  res.setHeader('Content-Type', 'application/zip');
+  if (file.size) res.setHeader('Content-Length', file.size);
+  file.stream.on('error', (e) => {
+    console.log('Album download stream error:', e.message);
+    res.destroy(e);
+  });
+  file.stream.pipe(res);
+};
+
 // Secure download — verifies the user has purchased the album before serving the file
 const downloadAlbum = async (req, res) => {
   try {
@@ -904,22 +923,7 @@ const downloadAlbum = async (req, res) => {
       return res.status(404).send({ success: false, message: 'Album file not found.' });
     }
 
-    // Build the absolute path to the file
-    const path = require('path');
-    const fs = require('fs');
-    const filePath = path.join(__dirname, '../../../', album.file);
-
-    if (!fs.existsSync(filePath)) {
-      return res.status(404).send({ success: false, message: 'File not found on server.' });
-    }
-
-    // Set headers for file download
-    const fileName = `${album.name.replace(/[^a-z0-9]/gi, '_')}.zip`;
-    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
-    res.setHeader('Content-Type', 'application/zip');
-
-    const fileStream = fs.createReadStream(filePath);
-    fileStream.pipe(res);
+    return sendAlbumZip(res, album);
   } catch (e) {
     console.log('downloadAlbum error:', e);
     return res.status(400).send({ success: false, message: e.message });
@@ -940,20 +944,7 @@ const downloadByToken = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Album file not found.' });
     }
 
-    const pathMod  = require('path');
-    const fs2      = require('fs');
-    // Fix: correct path from controller to project root
-    const filePath = pathMod.join(__dirname, '../../', album.file.replace(/\\/g, '/'));
-
-    if (!fs2.existsSync(filePath)) {
-      console.log(`File not found at: ${filePath}`);
-      return res.status(404).json({ success: false, message: 'File not found on server.' });
-    }
-
-    const fileName = `${album.name.replace(/[^a-z0-9]/gi, '_')}.zip`;
-    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
-    res.setHeader('Content-Type', 'application/zip');
-    fs2.createReadStream(filePath).pipe(res);
+    return sendAlbumZip(res, album);
   } catch (e) {
     console.log('downloadByToken error:', e);
     return res.status(400).json({ success: false, message: e.message });

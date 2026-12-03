@@ -10,6 +10,7 @@ const cron = require('node-cron')
 const routes = require('./src/routes')
 const { connectDatabase } = require('./src/configs/dbConnection')
 const { makeFolders } = require('./src/helpers/image')
+const { serveFromS3, useS3 } = require('./src/helpers/storage')
 
 const Subscription = require("./src/models/subscription.model")
 const Package = require("./src/models/package.model")
@@ -155,8 +156,9 @@ app.use(cors({
     allowedHeaders: ['Content-Type', 'Authorization'],
 }))
 
-// Serve uploaded images first so GET /uploads/images/xxx.jpg works
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')))
+// Serve uploaded files: from the disk if the file is still there, otherwise (when
+// S3_BUCKET is set) by redirecting to the file in S3. Same /uploads/... URLs either way.
+app.use('/uploads', express.static(path.join(__dirname, 'uploads')), serveFromS3)
 app.use(`/${process.env.APP_NAME}/v1/api`, routes)
 
 let server = instance.createServer(credentials, app)
@@ -165,6 +167,7 @@ const serverHandler = async () => {
     try {
         console.log(`Server started 🚀 Running on port ${PORT}.`)
         makeFolders()
+        console.log(`[storage] Uploads are stored ${useS3() ? `in S3 bucket ${process.env.S3_BUCKET}` : 'on the server disk (./uploads)'}`)
         await connectDatabase(dbName, connectionString)
 
         // DISABLE_CRON=true turns the nightly job off, e.g. on a developer machine that is

@@ -1,10 +1,13 @@
 const multer = require("multer");
 const fs = require("fs");
-const path = require("path");
+const { useS3, s3Storage, uploadFileName } = require("../helpers/storage");
 
 const upload = (folder) => {
-    const instance = multer({
-        storage: multer.diskStorage({
+    // Built on first use, not when the routes load, so .env has been read by then.
+    // With S3_BUCKET set, files stream straight to S3; otherwise they go to ./uploads.
+    let instance;
+    const getInstance = () => instance || (instance = multer({
+        storage: useS3() ? s3Storage(folder) : multer.diskStorage({
             destination: (req, file, cb) => {
                 const dir = `./uploads/${folder}`;
                 if (!fs.existsSync(dir)){
@@ -13,21 +16,17 @@ const upload = (folder) => {
                 cb(null, dir);
             },
             filename: (req, file, cb) => {
-                // Split on the LAST dot so names like "Mr. Brightside.mp3"
-                // keep their extension (".mp3"), not " Brightside".
-                const ext = path.extname(file.originalname);
-                const base = path.basename(file.originalname, ext);
-                cb(null, base + "_" + new Date().getTime() + ext);
+                cb(null, uploadFileName(file.originalname));
             },
         })
-    })
+    }));
 
     // Same API as multer (upload("images").single("image")), but errors such as
     // a full disk (ENOSPC) come back as JSON the admin can show, instead of
     // Express's default HTML error page.
     return {
         single: (field) => (req, res, next) => {
-            instance.single(field)(req, res, (err) => {
+            getInstance().single(field)(req, res, (err) => {
                 if (!err) return next();
                 console.log("Upload Error :: ", err);
                 const message = err.code === "ENOSPC"

@@ -1,5 +1,6 @@
 const directory = require('path')
 const fs = require('fs')
+const { removeUpload } = require('./storage')
 
 const makeFolders = (() => {
 
@@ -32,11 +33,7 @@ const makeFolders = (() => {
 
 })
 
-const removeImage = ((path) => {
-    const root = directory.join(__dirname, "../../")
-    if (path && fs.existsSync(root + path)) {
-        fs.unlinkSync(root + path)
-    }
-})
+// Deletes an uploaded file from the disk and, when S3 is configured, from S3.
+const removeImage = ((path) => removeUpload(path))
 
 module.exports = { removeImage, makeFolders }
